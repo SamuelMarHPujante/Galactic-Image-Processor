@@ -19,12 +19,10 @@ public final class ImageCallable implements Callable<ImageResult> {
 
     @Override
     public ImageResult call() {
-        /*
-         * TODO: call ImageProcessor.processImage() with this image,
-         * outputDirectory and the execution mode "Callable".
-         * Return the ImageResult directly. Do not add it to Main.results and
-         * do not update ProcessingStatistics here.
-         */
-        return null;
+        return ImageProcessor.processImage(
+                imagePath,
+                outputDirectory,
+                "Callable"
+        );
     }
 }

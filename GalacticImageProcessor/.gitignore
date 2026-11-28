@@ -1,0 +1,8 @@
+# Carpetas de datos, salidas y compilación de Maven
+/input/
+/output/
+/target/
+
+# Configuración local de IntelliJ IDEA
+/.idea/
+*.iml

@@ -6,10 +6,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 public class Main {
@@ -38,33 +36,37 @@ public class Main {
     public static void main(String[] args) {
         try {
             List<Path> imagePaths = findImages(INPUT_DIRECTORY);
-
             System.out.println("Images found: " + imagePaths.size());
-            System.out.println("Complete the TODO sections described in the assignment.");
+            resetSharedData();
 
-            /*
-             * TODO 1: call resetSharedData() ONCE, before running any mode.
-             * TODO 2: run the sequential version and store its returned total
-             *         time in sequentialTime.
-             * TODO 3: run the raw-thread version and store its returned total
-             *         time in rawThreadTime.
-             * TODO 4: run the ExecutorService version and store its returned
-             *         total time in executorTime.
-             * TODO 5: run the Callable version and store its returned total
-             *         time in callableTime.
-             * TODO 6: run the CompletableFuture version and store its returned
-             *         total time in completableFutureTime.
-             * TODO 7: after every mode has completely finished, results and
-             *         statistics contain 60 entries: 12 from each mode. Create
-             *         output/report/report.html by passing them, the five
-             *         total times and POOL_SIZE to ReportWriter.
-             *
-             * Do not clear results or reset statistics between modes.
-             */
+            long sequentialTime = runSequentially(imagePaths);
+            System.out.println("Sequential processing completed in " + sequentialTime + " ms");
+            long rawThreadTime = runWithRawThreads(imagePaths);
+            System.out.println("Raw threads processing completed in " + rawThreadTime + " ms");
+            long executorTime = runWithExecutor(imagePaths);
+            System.out.println("Executor processing completed in " + executorTime + " ms");
+            long callableTime = runWithCallables(imagePaths);
+            System.out.println("Callable processing completed in " + callableTime + " ms");
+            long completableFutureTime = runWithCompletableFutures(imagePaths);
+            System.out.println("CompletableFuture processing completed in " + completableFutureTime + " ms");
 
+            Path reportPath = OUTPUT_DIRECTORY.resolve(Path.of("report", "report.html"));
+            ReportWriter.writeHtmlReport(
+                    reportPath,
+                    results,
+                    statistics,
+                    sequentialTime,
+                    rawThreadTime,
+                    executorTime,
+                    callableTime,
+                    completableFutureTime,
+                    POOL_SIZE
+            );
         } catch (IOException e) {
-            System.err.println("Unable to read the input directory: "
-                    + e.getMessage());
+            System.err.println("Unable to read the input directory: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.err.println("Execution was interrupted: " + e.getMessage());
         }
     }
 
@@ -77,7 +79,12 @@ public class Main {
                         String fileName = i.getFileName().toString().toLowerCase();
                         return VALID_EXTENSIONS.stream().anyMatch(fileName::endsWith);
                     })
-                    .filter(i -> Files.exists(Paths.get("input/" + i.getFileName() + ".txt")))
+                    .filter(path -> {
+                        String fileName = path.getFileName().toString();
+                        int dotIndex = fileName.lastIndexOf('.');
+                        String baseName = (dotIndex == -1) ? fileName : fileName.substring(0, dotIndex);
+                        return Files.exists(path.resolveSibling(baseName + ".txt"));
+                    })
                     .sorted()
                     .toList();
         }
@@ -86,11 +93,10 @@ public class Main {
 
     private static long runSequentially(List<Path> images) {
         long startTime = System.nanoTime();
-        String executionMode = "sequential";
-        Path sequentialOutput = OUTPUT_DIRECTORY.resolve(executionMode);
+        Path outputDirectory = OUTPUT_DIRECTORY.resolve("sequential");
 
         for (Path image : images) {
-            ImageResult result = ImageProcessor.processImage(image, sequentialOutput, executionMode);
+            ImageResult result = ImageProcessor.processImage(image, outputDirectory, "Sequential");
             results.add(result);
             statistics.register(result);
         }
@@ -99,15 +105,14 @@ public class Main {
 
     private static long runWithRawThreads(List<Path> images) throws InterruptedException {
         long startTime = System.nanoTime();
-        String executionMode = "raw_threads";
-        Path rawThreadsOutput = OUTPUT_DIRECTORY.resolve(executionMode);
+        Path outputDirectory = OUTPUT_DIRECTORY.resolve("raw_threads");
         List<Thread> workers = new ArrayList<>();
 
         int index = 1;
         for (Path image : images) {
             String workerName = String.format("image_worker_%02d", index++);
             Thread worker = new Thread(() -> {
-                ImageResult result = ImageProcessor.processImage(image, rawThreadsOutput, executionMode);
+                ImageResult result = ImageProcessor.processImage(image, outputDirectory, "Raw threads");
                 results.add(result);
                 statistics.register(result);
             }, workerName);
@@ -121,12 +126,11 @@ public class Main {
 
     private static long runWithExecutor(List<Path> images) throws InterruptedException {
         long startTime = System.nanoTime();
-        String executionMode = "executor";
-        Path executorOutput = OUTPUT_DIRECTORY.resolve(executionMode);
+        Path outputDirectory = OUTPUT_DIRECTORY.resolve("executor");
         ExecutorService executor = Executors.newFixedThreadPool(POOL_SIZE);
 
         for (Path image : images) {
-            executor.submit(new ImageJob(image, executorOutput, results, statistics));
+            executor.submit(new ImageJob(image, outputDirectory, results, statistics));
         }
         executor.shutdown();
 
@@ -143,44 +147,64 @@ public class Main {
     }
 
     private static long runWithCallables(List<Path> images) throws InterruptedException {
+        long startTime = System.nanoTime();
 
-        /*
-         * TODO:
-         * 1. Start the total mode timer.
-         * 2. Create a fixed ExecutorService with POOL_SIZE workers.
-         * 3. Submit one ImageCallable per image and store every returned
-         *    Future<ImageResult> in one list.
-         * 4. In main, call get() on every Future. Add each returned result to
-         *    results and register it in statistics. The Callable itself must
-         *    not modify either shared object.
-         * 5. Handle ExecutionException and interruption as described in the
-         *    assignment, then shut down the executor correctly.
-         * 6. Save images below output/callable and return the total elapsed
-         *    time only after all results have been collected.
-         */
-        return 0;
+        Path outputDirectory = OUTPUT_DIRECTORY.resolve("callable");
+        ExecutorService executor = Executors.newFixedThreadPool(POOL_SIZE);
+        List<Future<ImageResult>> futures = new ArrayList<>();
+
+        try {
+            for (Path image : images)
+                futures.add(executor.submit(new ImageCallable(image, outputDirectory)));
+
+            for (Future<ImageResult> future : futures) {
+                ImageResult result = future.get();
+                results.add(result);
+                statistics.register(result);
+            }
+
+            executor.shutdown();
+            if (!executor.awaitTermination(30, TimeUnit.MINUTES))
+                executor.shutdownNow();
+        } catch (ExecutionException error) {
+            executor.shutdownNow();
+            Throwable cause = error.getCause();
+            System.err.println("Error during callable execution: "
+                + (cause != null ? cause.getMessage() : error.getMessage()));
+        } catch (InterruptedException error) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+            throw error;
+        }
+        return (System.nanoTime() - startTime) / 1_000_000;
     }
 
     private static long runWithCompletableFutures(List<Path> images) {
+        long startTime = System.nanoTime();
 
-        /*
-         * TODO:
-         * 1. Start the total mode timer. Do not create an ExecutorService for
-         *    this mode: use CompletableFuture in the same way as in the notes.
-         * 2. Create one CompletableFuture<ImageResult> per image with
-         *    supplyAsync(). Call the overload that only receives the Supplier,
-         *    so Java uses its common pool. Save files in output/completable_future.
-         * 3. Chain thenApply() to increment a local AtomicInteger progress
-         *    counter and print "Future progress X/12" with one println call.
-         * 4. Store all CompletableFuture objects in one list.
-         * 5. Build one CompletableFuture<Void> with allOf() and wait for it.
-         * 6. After allOf has completed, join each original future, add the
-         *    ImageResult to results and register it in statistics.
-         * 7. Return the total elapsed time after collecting every result. Do
-         *    not call shutdown() or shutdownNow() on the common pool: Java
-         *    manages it. Do not use Thread.sleep() or parallel streams.
-         */
-        return 0;
+        Path outputDirectory = OUTPUT_DIRECTORY.resolve("completable_future");
+        AtomicInteger progress = new AtomicInteger();
+        int totalImages = images.size();
+        List<CompletableFuture<ImageResult>> futures = new ArrayList<>();
+
+        for (Path image : images) {
+            CompletableFuture<ImageResult> future = CompletableFuture
+                    .supplyAsync(() -> ImageProcessor.processImage(image, outputDirectory, "CompletableFuture"))
+                    .thenApply(result -> {
+                        int done = progress.incrementAndGet();
+                        System.out.println("Future progress " + done + "/" + totalImages);
+                        return result;
+                    });
+            futures.add(future);
+        }
+        CompletableFuture<Void> allFutures = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new));
+        allFutures.join();
+        for (CompletableFuture<ImageResult> future : futures) {
+            ImageResult result = future.join();
+            results.add(result);
+            statistics.register(result);
+        }
+        return (System.nanoTime() - startTime) / 1_000_000;
     }
 
     private static void resetSharedData() {
