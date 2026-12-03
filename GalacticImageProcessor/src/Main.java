@@ -2,12 +2,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class Main {
@@ -62,6 +60,14 @@ public class Main {
                     completableFutureTime,
                     POOL_SIZE
             );
+
+            ImageResult slowestImage = results.stream()
+                    .sorted((i1, i2) -> Long.compare(i2.elapsedMilliseconds(), i1.elapsedMilliseconds()))
+                    .collect(Collectors.toList())
+                    .get(0);
+
+            System.out.println("Slowest image: " + slowestImage.fileName() + " - " +
+                    slowestImage.elapsedMilliseconds() + " ms");
         } catch (IOException e) {
             System.err.println("Unable to read the input directory: " + e.getMessage());
         } catch (InterruptedException e) {
